@@ -73,7 +73,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version: "26"
           # Deliberately no `cache: pnpm`. This job runs daily and does
           # nothing on almost every one of those days, so the pnpm store is
           # usually never populated — and setup-node's post step fails the
