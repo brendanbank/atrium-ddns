@@ -15,25 +15,25 @@
   "dependencies": {
     "@brendanbank/atrium-host-bundle-utils": "^0.33.6",
     "@brendanbank/atrium-host-types": "^0.33.6",
-    "@mantine/core": "^9.8.2",
-    "@mantine/hooks": "^9.8.2",
-    "@tabler/icons-react": "^3.53.0",
+    "@mantine/core": "^9.8.3",
+    "@mantine/hooks": "^9.8.3",
+    "@tabler/icons-react": "^3.55.0",
     "@tanstack/react-query": "^5.108.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@brendanbank/atrium-test-utils": "^0.33.6",
-    "@playwright/test": "^1.65.1",
+    "@playwright/test": "^1.65.2",
     "@testing-library/jest-dom": "^8.0.0",
     "@testing-library/react": "^16.3.3",
-    "@types/node": "^26.6.10",
+    "@types/node": "^26.6.11",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "jsdom": "^31.0.1",
     "otplib": "^13.6.0",
     "typescript": "^7.0.2",
-    "vite": "^8.3.8",
+    "vite": "^8.4.1",
     "vite-plugin-css-injected-by-js": "^5.0.3",
     "vitest": "^5.1.2"
   }
