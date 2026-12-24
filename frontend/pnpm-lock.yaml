@@ -9,11 +9,11 @@ importers:
   .:
     dependencies:
       '@brendanbank/atrium-host-bundle-utils':
-        specifier: ^0.33.12
-        version: 0.33.12(@tanstack/react-query@5.108.7(@types/react@19.3.4)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vite-plugin-css-injected-by-js@5.0.3(vite@8.4.4(@types/node@26.6.12)))(vite@8.4.4(@types/node@26.6.12))
+        specifier: ^0.33.13
+        version: 0.33.13(@tanstack/react-query@5.108.7(@types/react@19.3.4)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vite-plugin-css-injected-by-js@5.0.3(vite@8.4.4(@types/node@26.6.12)))(vite@8.4.4(@types/node@26.6.12))
       '@brendanbank/atrium-host-types':
-        specifier: ^0.33.12
-        version: 0.33.12(react@19.3.1)
+        specifier: ^0.33.13
+        version: 0.33.13(react@19.3.1)
       '@mantine/core':
         specifier: ^9.9.1
         version: 9.9.1(@mantine/hooks@9.9.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -34,8 +34,8 @@ importers:
         version: 19.3.1(react@19.3.1)
     devDependencies:
       '@brendanbank/atrium-test-utils':
-        specifier: ^0.33.12
-        version: 0.33.12(@tanstack/react-query@5.108.7(@types/react@19.3.4)(react@19.3.1))(@testing-library/react@16.3.3(@testing-library/dom@10.4.1)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vite-plugin-css-injected-by-js@5.0.3(vite@8.4.4(@types/node@26.6.12)))(vite@8.4.4(@types/node@26.6.12))(vitest@5.1.2(@types/node@26.6.12)(jsdom@31.3.0(@noble/hashes@2.4.0))(vite@8.4.4(@types/node@26.6.12)))
+        specifier: ^0.33.13
+        version: 0.33.13(@tanstack/react-query@5.108.7(@types/react@19.3.4)(react@19.3.1))(@testing-library/react@16.3.3(@testing-library/dom@10.4.1)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vite-plugin-css-injected-by-js@5.0.3(vite@8.4.4(@types/node@26.6.12)))(vite@8.4.4(@types/node@26.6.12))(vitest@5.1.2(@types/node@26.6.12)(jsdom@31.3.0(@noble/hashes@2.4.0))(vite@8.4.4(@types/node@26.6.12)))
       '@playwright/test':
         specifier: ^1.66.0
         version: 1.66.0
@@ -90,8 +90,8 @@ packages:
     resolution: {integrity: sha512-Nq8OhGWiZIZGV6hLHoyAKLLcJihP/xFeBMGJoUrxTX2psI8dCifzLhZISFb+VWS3wFMRDmCGw5R+dOySCqPLhw==}
     engines: {node: '>=6.9.0'}
 
-  '@brendanbank/atrium-host-bundle-utils@0.33.12':
-    resolution: {integrity: sha512-JZ257KZ7hjFzN6a/pGd3wM3fNmp4Y2ixWbE4CDV0OvXtyq4XgfYpuXlJar+fttCwgXefIFcoSmbU75sw4QFeJA==}
+  '@brendanbank/atrium-host-bundle-utils@0.33.13':
+    resolution: {integrity: sha512-/mlv0Odoj7+Esmf2V0g738yOt2/Rmr+3KE4dCdUMtwnTwxy1w2h0CYUp1C2oYh7vMqFlLP8wX0qeB5T64O25DA==}
     peerDependencies:
       '@tanstack/react-query': ^5.0.0
       react: ^18.0.0 || ^19.0.0
@@ -104,13 +104,13 @@ packages:
       vite-plugin-css-injected-by-js:
         optional: true
 
-  '@brendanbank/atrium-host-types@0.33.12':
-    resolution: {integrity: sha512-223PHkEIRyq2i1Uaj+zQEB5UcO2U0vEWgIZAZ01YoSmp2LZYY4rJ+qnVhmu2telc3bTENGBQHvkOZGwCCB9EaA==}
+  '@brendanbank/atrium-host-types@0.33.13':
+    resolution: {integrity: sha512-5ecWJDkG+yKJbOVLfpUuSsDRh09o04CY1AEl5zFPx/iJqAWhiKuD7XSFR+BL6aIDmy76vBBnLaptoORpyWr/+g==}
     peerDependencies:
       react: ^18.0.0 || ^19.0.0
 
-  '@brendanbank/atrium-test-utils@0.33.12':
-    resolution: {integrity: sha512-dAb7kN3L0tTJXjhE95bPPgPC/rZqzN05IDJzV0tBl6oh1SHjPDCsiqg91rLXBQLBKohwypZQ6phxBLTwYXLfJg==}
+  '@brendanbank/atrium-test-utils@0.33.13':
+    resolution: {integrity: sha512-sAGD9OsbCOmu3zM8dY7jtURkY0e+cB8A6ck5axtgWin2EAj2ZhF+yTyvdRmUAOU3WU0RKBv+8vayFrQU3yL2Xg==}
     peerDependencies:
       '@tanstack/react-query': ^5.0.0
       '@testing-library/react': ^16.0.0
@@ -1065,9 +1065,9 @@ snapshots:
 
   '@babel/runtime@7.29.7': {}
 
-  '@brendanbank/atrium-host-bundle-utils@0.33.12(@tanstack/react-query@5.108.7(@types/react@19.3.4)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vite-plugin-css-injected-by-js@5.0.3(vite@8.4.4(@types/node@26.6.12)))(vite@8.4.4(@types/node@26.6.12))':
+  '@brendanbank/atrium-host-bundle-utils@0.33.13(@tanstack/react-query@5.108.7(@types/react@19.3.4)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vite-plugin-css-injected-by-js@5.0.3(vite@8.4.4(@types/node@26.6.12)))(vite@8.4.4(@types/node@26.6.12))':
     dependencies:
-      '@brendanbank/atrium-host-types': 0.33.12(react@19.3.1)
+      '@brendanbank/atrium-host-types': 0.33.13(react@19.3.1)
       '@tanstack/react-query': 5.108.7(@types/react@19.3.4)(react@19.3.1)
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
@@ -1075,14 +1075,14 @@ snapshots:
       vite: 8.4.4(@types/node@26.6.12)
       vite-plugin-css-injected-by-js: 5.0.3(vite@8.4.4(@types/node@26.6.12))
 
-  '@brendanbank/atrium-host-types@0.33.12(react@19.3.1)':
+  '@brendanbank/atrium-host-types@0.33.13(react@19.3.1)':
     dependencies:
       react: 19.3.1
 
-  '@brendanbank/atrium-test-utils@0.33.12(@tanstack/react-query@5.108.7(@types/react@19.3.4)(react@19.3.1))(@testing-library/react@16.3.3(@testing-library/dom@10.4.1)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vite-plugin-css-injected-by-js@5.0.3(vite@8.4.4(@types/node@26.6.12)))(vite@8.4.4(@types/node@26.6.12))(vitest@5.1.2(@types/node@26.6.12)(jsdom@31.3.0(@noble/hashes@2.4.0))(vite@8.4.4(@types/node@26.6.12)))':
+  '@brendanbank/atrium-test-utils@0.33.13(@tanstack/react-query@5.108.7(@types/react@19.3.4)(react@19.3.1))(@testing-library/react@16.3.3(@testing-library/dom@10.4.1)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vite-plugin-css-injected-by-js@5.0.3(vite@8.4.4(@types/node@26.6.12)))(vite@8.4.4(@types/node@26.6.12))(vitest@5.1.2(@types/node@26.6.12)(jsdom@31.3.0(@noble/hashes@2.4.0))(vite@8.4.4(@types/node@26.6.12)))':
     dependencies:
-      '@brendanbank/atrium-host-bundle-utils': 0.33.12(@tanstack/react-query@5.108.7(@types/react@19.3.4)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vite-plugin-css-injected-by-js@5.0.3(vite@8.4.4(@types/node@26.6.12)))(vite@8.4.4(@types/node@26.6.12))
-      '@brendanbank/atrium-host-types': 0.33.12(react@19.3.1)
+      '@brendanbank/atrium-host-bundle-utils': 0.33.13(@tanstack/react-query@5.108.7(@types/react@19.3.4)(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vite-plugin-css-injected-by-js@5.0.3(vite@8.4.4(@types/node@26.6.12)))(vite@8.4.4(@types/node@26.6.12))
+      '@brendanbank/atrium-host-types': 0.33.13(react@19.3.1)
       '@tanstack/react-query': 5.108.7(@types/react@19.3.4)(react@19.3.1)
       '@testing-library/react': 16.3.3(@testing-library/dom@10.4.1)(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       react: 19.3.1
