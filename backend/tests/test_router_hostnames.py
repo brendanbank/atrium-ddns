@@ -245,15 +245,17 @@ async def test_the_crud_endpoint_and_the_wire_share_one_containment_function():
     )
 
 
-async def test_the_preserved_quirk_is_still_preserved():
-    """`notexample.com` is inside `example.com` — no label boundary.
+async def test_containment_needs_a_label_boundary():
+    """`notexample.com` is not inside `example.com`.
 
-    Pinned here as well as in `test_providers.py` because this file is
-    where someone would come to "fix" it: the containment rule now has a
-    second caller, and tightening it to satisfy the CRUD endpoint would
-    silently change what `/nic/update` answers for every tenant.
+    A deliberate divergence from the legacy service, made in the one
+    function both callers share, so the CRUD endpoint and `/nic/update`
+    moved together. `zone_contains` says why.
     """
-    assert providers_base.zone_contains("example.com", "notexample.com") is True
+    assert providers_base.zone_contains("example.com", "notexample.com") is False
+    assert providers_base.zone_contains("com", "example.com") is True
+    assert providers_base.zone_contains("m", "example.com") is False
+    assert providers_base.zone_contains("", "example.com") is False
     assert providers_base.zone_contains("example.com", "foo.example.com") is True
     assert providers_base.zone_contains("example.com", "example.com") is True
     assert providers_base.zone_contains("example.com", "foo.example.com.") is False
@@ -281,10 +283,9 @@ CORPUS: tuple[tuple[str, bool, str], ...] = (
     ("foo-bar.{zone}", True, "an interior hyphen is legal"),
     (
         "not{zone}",
-        True,
-        "PRESERVED DIVERGENCE: rfind with no label-boundary check, so "
-        "this matches the zone. The wire accepts it; refusing it here "
-        "would be the asymmetry, not the fix.",
+        False,
+        "ends with the zone's text and is not under it: containment is on "
+        "a label boundary, on the wire and here alike.",
     ),
     (
         "foo\n",

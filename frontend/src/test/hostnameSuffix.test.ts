@@ -26,7 +26,7 @@
  *
  * ## What changed from the deleted version, and what did not
  *
- * The **table is the same ten cases**, kept verbatim including their
+ * The **table is the same ten cases** and one more, kept verbatim including their
  * reasoning, because they were argued once and re-deriving them would be
  * re-litigating a settled decision from a worse position. The vacuity
  * guard is the same.
@@ -93,6 +93,13 @@ const TABLE: [label: string, typed: string, composed: string | null][] = [
     // anything else would send a name outside the zone.
     `${ZONE}.staging`,
     `${ZONE}.staging.${ZONE}`,
+  ],
+  [
+    'ending in the same text is not being under the zone',
+    // The server matches on a label boundary, so sending this name as
+    // typed would be refused.
+    `not${ZONE}`,
+    `not${ZONE}.${ZONE}`,
   ],
   ['the apex is left alone', ZONE, ZONE],
   ['an empty field composes to nothing, not to the zone', '', null],

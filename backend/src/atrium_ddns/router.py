@@ -133,6 +133,7 @@ from .settings_schema import (
 # how ``POST /hostnames`` and ``/nic/update`` are guaranteed to agree
 # about what "inside its zone" means. See its docstring.
 from .providers.base import zone_contains
+from .zone_policy import check_zone_name
 from .router_nic import (
     EVENT_AUTH,
     EVENT_DELETE,
@@ -1437,6 +1438,36 @@ def _reject_secrets_in_config(config: dict[str, Any] | None) -> None:
         )
 
 
+async def _reject_unusable_settings(
+    session: AsyncSession,
+    backend_type: str,
+    config: dict[str, Any] | None,
+    credentials: CredentialsIn,
+) -> None:
+    """Refuse a setting the provider would refuse when it publishes.
+
+    The provider checks again before it connects, and that check is the
+    control. This one exists so the refusal is a sentence on the form and
+    not a ``dnserr`` in a log some time later.
+
+    ``credentials`` is looked at as well because the provider reads its
+    settings from there first.
+    """
+    cls = provider_class(backend_type)
+    if cls is None:
+        return
+    allowed = tuple((await load_config(session)).nsupdate_allowed_networks)
+    for source in (config, credentials):
+        if not isinstance(source, dict):
+            continue
+        try:
+            cls.check_settings(source, allowed_networks=allowed)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=UNPROCESSABLE, detail=str(exc)
+            ) from exc
+
+
 def _require_complete_credentials(
     backend_type: str, credentials: dict[str, str]
 ) -> None:
@@ -1898,6 +1929,63 @@ def _normalise_zone(name: str) -> str:
     return name.strip().rstrip(".").lower()
 
 
+def _reject_unclaimable_zone(name: str) -> None:
+    """422 for a name no single tenant can hold. See :mod:`.zone_policy`."""
+    if not name:
+        raise HTTPException(
+            status_code=UNPROCESSABLE,
+            detail="a zone name cannot be empty once normalised",
+        )
+    try:
+        check_zone_name(name)
+    except ValueError as exc:
+        raise HTTPException(status_code=UNPROCESSABLE, detail=str(exc)) from exc
+
+
+async def _reject_overlapping_zone(
+    session: AsyncSession, scope: DdnsScope, name: str, *, owner_id: int
+) -> None:
+    """409 when another tenant holds a zone above or below ``name``.
+
+    The UNIQUE index refuses the same zone twice and knows nothing about
+    nesting. Without this, holding ``example.com`` is enough to register
+    names inside somebody else's ``home.example.com``. One tenant nesting
+    their own zones is fine and common.
+
+    A caller who already reaches every tenant's zones is not refused:
+    splitting one domain between accounts is an operator's decision.
+
+    A check and then a write, so two claims in the same instant can both
+    pass. The index still refuses the identical name, and what is left is
+    an overlap an administrator can see and remove.
+    """
+    if scope.reaches_all_tenants(Domain):
+        return
+    everyone = DdnsScope.cross_tenant(
+        reason="a zone claim is checked against every tenant's zones"
+    )
+    labels = name.split(".")
+    parents = [".".join(labels[i:]) for i in range(1, len(labels))]
+    taken = (
+        await session.execute(
+            everyone.select(Domain, Domain.id)
+            .where(
+                Domain.user_id != owner_id,
+                sa.or_(
+                    Domain.name.in_(parents),
+                    Domain.name.endswith(f".{name}", autoescape=True),
+                ),
+            )
+            .limit(1)
+        )
+    ).first()
+    if taken is not None:
+        # Names neither the zone nor its holder, as `create_domain` says.
+        raise _conflict(
+            f"the zone {name} overlaps a zone that is already claimed"
+        )
+
+
 def _conflict(detail: str) -> HTTPException:
     return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
 
@@ -2100,11 +2188,8 @@ async def create_domain(
             detail="this caller has no tenant identity and cannot own a zone",
         )
     name = _normalise_zone(body.name)
-    if not name:
-        raise HTTPException(
-            status_code=UNPROCESSABLE,
-            detail="a zone name cannot be empty once normalised",
-        )
+    _reject_unclaimable_zone(name)
+    await _reject_overlapping_zone(session, scope, name, owner_id=scope.user_id)
 
     domain = Domain(user_id=scope.user_id, name=name)
     session.add(domain)
@@ -2206,11 +2291,10 @@ async def rename_domain(
     A zone with no names is renameable to anything free.
 
     The containment test is :func:`zone_contains`, the **same function
-    object** ``/nic/update`` and ``POST /hostnames`` reach, with all
-    three of its preserved legacy quirks. A second copy here would agree
-    on the day it was written and diverge silently afterwards, and the
-    direction it diverges in decides whether a tenant ends up with names
-    the wire cannot update.
+    object** ``/nic/update`` and ``POST /hostnames`` reach. A second copy
+    here would agree on the day it was written and diverge silently
+    afterwards, and the direction it diverges in decides whether a tenant
+    ends up with names the wire cannot update.
 
     ``409`` twice, for two different conflicts
     ------------------------------------------
@@ -2225,18 +2309,17 @@ async def rename_domain(
         raise _not_found("domain")
 
     name = _normalise_zone(body.name)
-    if not name:
-        raise HTTPException(
-            status_code=UNPROCESSABLE,
-            detail="a zone name cannot be empty once normalised",
-        )
-
     previous = domain.name
     if name == previous:
         # Not an error: a form that submits an unchanged field is a
         # normal thing for a form to do. It writes nothing and audits
         # nothing, so an unchanged submit cannot manufacture history.
         return await _render_domain(session, scope, domain)
+
+    # After the unchanged-name return, so a zone claimed before these
+    # rules existed can still be saved as it is.
+    _reject_unclaimable_zone(name)
+    await _reject_overlapping_zone(session, scope, name, owner_id=domain.user_id)
 
     # The names under this zone, read through the scope. Not
     # `domain.hostnames`: a relationship load here is a lazy load in an
@@ -2526,6 +2609,9 @@ async def _bind_backend(
     credentials = _coerce_credentials(body.credentials)
     if isinstance(credentials, dict):
         _require_complete_credentials(body.backend_type, credentials)
+    await _reject_unusable_settings(
+        session, body.backend_type, body.config, credentials
+    )
 
     backend = DomainBackend(
         domain_id=domain.id,
@@ -2634,6 +2720,9 @@ async def update_backend(
     credentials = _coerce_credentials(body.credentials)
     if isinstance(credentials, dict):
         _require_complete_credentials(backend.backend_type, credentials)
+    await _reject_unusable_settings(
+        session, backend.backend_type, body.config, credentials
+    )
 
     before_config = dict(backend.config or {})
     if body.config is not None:
@@ -4218,6 +4307,7 @@ async def manual_update(
             ip=ip,
             rtype=rtype,
             resolvers=tuple(config.dns_resolvers),
+            allowed_networks=tuple(config.nsupdate_allowed_networks),
         )
     )
     result = results[0]

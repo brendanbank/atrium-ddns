@@ -52,7 +52,7 @@ export function fieldHelp(field: SettingField): string {
       parts.push(`At most ${max} entries.`);
     }
     if (Array.isArray(field.default)) {
-      parts.push(`Default ${field.default.join(', ')}.`);
+      parts.push(`Default ${field.default.join(', ') || 'none'}.`);
     }
     return parts.filter((part) => part.length > 0).join(' ');
   }

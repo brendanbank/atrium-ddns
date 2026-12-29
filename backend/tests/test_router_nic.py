@@ -39,6 +39,7 @@ collide on every one of them.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import os
 import re
@@ -57,10 +58,17 @@ from conftest import fixture_writes, purge_tenants
 from fastapi import FastAPI, Request
 from httpx import ASGITransport
 
-from atrium_ddns import compat_stub, router_nic
+from atrium_ddns import auth_device, compat_stub, router_nic
 from atrium_ddns.auth_device import client_address, hash_password, normalise_address
 from atrium_ddns.compat_stub import CALLS, SLOTS, scripted_config
-from atrium_ddns.models import Device, DnsEvent, Domain, DomainBackend, Hostname
+from atrium_ddns.models import (
+    Device,
+    DnsEvent,
+    Domain,
+    DomainBackend,
+    Hostname,
+    RateLimitEvent,
+)
 from atrium_ddns.providers import BaseProvider
 
 # No `pytestmark = pytest.mark.asyncio`: `backend/pyproject.toml` sets
@@ -545,19 +553,28 @@ async def test_the_configured_resolvers_reach_every_provider(
     The adapter is built in a worker thread with no session, so the list
     has to be carried there from admission. A dropped hand-off is silent:
     the adapter falls back to the host's resolver, which is the dependency
-    the setting exists to remove.
+    the setting exists to remove. ``nsupdate_allowed_networks`` takes the
+    same route, and dropping it refuses a nameserver the operator allowed.
     """
     configured = ["192.0.2.53", "2001:db8::53"]
 
-    async def _config(_session: Any) -> router_nic.DdnsConfig:
-        return router_nic.DdnsConfig(dns_resolvers=configured)
+    networks = ["10.20.0.53/32"]
 
-    seen: list[tuple[str, ...]] = []
+    async def _config(_session: Any) -> router_nic.DdnsConfig:
+        return router_nic.DdnsConfig(
+            dns_resolvers=configured, nsupdate_allowed_networks=networks
+        )
+
+    seen: list[tuple[tuple[str, ...], tuple[str, ...]]] = []
     real = router_nic.get_provider
 
-    def _recording(account: Any, *, resolvers: Any = ()) -> Any:
-        seen.append(tuple(resolvers))
-        return real(account, resolvers=resolvers)
+    def _recording(
+        account: Any, *, resolvers: Any = (), allowed_networks: Any = ()
+    ) -> Any:
+        seen.append((tuple(resolvers), tuple(allowed_networks)))
+        return real(
+            account, resolvers=resolvers, allowed_networks=allowed_networks
+        )
 
     monkeypatch.setattr(router_nic, "load_config", _config)
     monkeypatch.setattr(router_nic, "get_provider", _recording)
@@ -569,7 +586,7 @@ async def test_the_configured_resolvers_reach_every_provider(
         )
         assert response.status_code == 200, response.text
     assert seen, "no provider was built; the assertion below would be vacuous"
-    assert set(seen) == {tuple(configured)}, seen
+    assert set(seen) == {(tuple(configured), tuple(networks))}, seen
 
 
 async def test_an_ipv6_update_writes_an_aaaa_record(client, world) -> None:
@@ -2945,3 +2962,163 @@ async def test_no_peer_and_no_myip_answers_911_and_logs_a_null_client_ip(
     assert row.client_ip != ""
     assert row.ip is None
     assert await _client_ip_is_sql_null(row.id)
+
+
+# ===================================================================== #
+# Abuse controls: a bounded `myip`, and a limit on failed logins
+# ===================================================================== #
+
+
+@pytest.mark.parametrize(
+    "scope_id", ["A" * 16, "A" * 5000, "a b", "eth0\n", "<img>", "é"]
+)
+@pytest.mark.parametrize("path", ["/nic/update", "/nic/delete"])
+async def test_a_scope_id_that_is_not_an_interface_name_is_911_and_logged(
+    client, world, path: str, scope_id: str
+) -> None:
+    """It used to fail the commit, after the provider had been called.
+
+    So three things together: nothing reaches a provider, the call leaves
+    its event row, and it spends its rate-limit slot.
+    """
+    ip = "198.51.100.71"
+
+    async def _counts() -> tuple[int, int]:
+        factory = get_session_factory()
+        async with factory() as s:
+            events = await s.scalar(
+                sa.select(sa.func.count(DnsEvent.id)).where(DnsEvent.client_ip == ip)
+            )
+            slots = await s.scalar(
+                sa.select(sa.func.count(RateLimitEvent.id)).where(
+                    RateLimitEvent.device_id == world.alice_device
+                )
+            )
+            return events, slots
+
+    events, slots = await _counts()
+    response = await get(
+        client, path, headers={**alice(world), **xff(ip)},
+        hostname=world.name("ok"), myip=f"fe80::1%{scope_id}",
+    )
+    assert response.text == "911"
+    assert CALLS == []
+    assert await _counts() == (events + 1, slots + 1)
+
+
+def test_a_normalised_address_always_fits_its_column() -> None:
+    longest = "1111:2222:3333:4444:5555:6666:7777:8888"
+    assert auth_device.normalise_address(f"{longest}%eth0") == f"{longest}%eth0"
+    # A legal interface name, and 55 characters in all.
+    assert auth_device.normalise_address(f"{longest}%{'a' * 15}") is None
+
+
+@pytest.fixture
+def throttle(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """A throttle of this test's own, on a clock the test moves."""
+
+    class _Clock:
+        now = 1000.0
+
+        def __call__(self) -> float:
+            return self.now
+
+    clock = _Clock()
+    fresh = auth_device.FailedAuthThrottle(clock)
+    fresh.test_clock = clock  # type: ignore[attr-defined]
+    monkeypatch.setattr(router_nic, "failed_auth_throttle", fresh)
+
+    async def _config(_session: Any) -> router_nic.DdnsConfig:
+        return router_nic.DdnsConfig(failed_auth_limit_per_minute=3)
+
+    monkeypatch.setattr(router_nic, "load_config", _config)
+    return fresh
+
+
+async def test_an_address_that_keeps_failing_is_refused_before_any_hashing(
+    client, world, throttle, monkeypatch
+) -> None:
+    verifies: list[str] = []
+    real = auth_device._verify_sync
+
+    def _counting(stored: str, presented: str) -> Any:
+        verifies.append(presented)
+        return real(stored, presented)
+
+    monkeypatch.setattr(auth_device, "_verify_sync", _counting)
+    ip = "198.51.100.72"
+    before = len(await _badauth_rows(ip))
+
+    async def _call(credentials: dict[str, str], address: str = ip) -> str:
+        response = await get(
+            client, "/nic/update", headers={**credentials, **xff(address)},
+            hostname=world.name("ok"), myip="203.0.113.10",
+        )
+        return response.text
+
+    bad = basic("nobody-by-this-name", "wrong")
+    assert [await _call(bad) for _ in range(5)] == ["badauth"] * 3 + ["abuse"] * 2
+    assert len(verifies) == 3
+    assert len(await _badauth_rows(ip)) == before + 3
+    # Correct credentials from the same address wait too. From elsewhere
+    # they do not.
+    assert await _call(alice(world)) == "abuse"
+    assert await _call(alice(world), "198.51.100.73") == "good 203.0.113.10"
+    # Refused calls did not extend it.
+    throttle.test_clock.now += 60.0
+    assert await _call(alice(world)) == "good 203.0.113.10"
+
+
+async def test_a_simultaneous_burst_cannot_outrun_the_limit(
+    client, world, throttle, monkeypatch
+) -> None:
+    """Every request in the burst is in flight before the first fails."""
+    monkeypatch.setattr(
+        router_nic, "auth_slots", asyncio.Semaphore(auth_device.AUTH_CONCURRENCY)
+    )
+    running = peak = total = 0
+    real = router_nic.authenticate_device
+
+    async def _tracking(*args: Any) -> Any:
+        nonlocal running, peak, total
+        running, total = running + 1, total + 1
+        peak = max(peak, running)
+        try:
+            await asyncio.sleep(0.01)
+            return await real(*args)
+        finally:
+            running -= 1
+
+    monkeypatch.setattr(router_nic, "authenticate_device", _tracking)
+    headers = {**basic("nobody-by-this-name", "wrong"), **xff("198.51.100.74")}
+    responses = await asyncio.gather(
+        *(get(client, "/nic/update", headers=headers) for _ in range(40))
+    )
+    # At most the limit, plus those already past the check when it was hit.
+    allowed = 3 + auth_device.AUTH_CONCURRENCY - 1
+    assert peak == auth_device.AUTH_CONCURRENCY
+    assert 3 <= total <= allowed
+    assert sum(r.text == "abuse" for r in responses) == 40 - total
+
+
+def test_the_throttle_counts_a_window_per_network() -> None:
+    now = [0.0]
+    throttle = auth_device.FailedAuthThrottle(lambda: now[0])
+    key = throttle.key
+    assert key("2001:db8:1:2::1") == key("2001:db8:1:2:ffff::9%eth0")
+    assert key("2001:db8:1:2::1") != key("2001:db8:1:3::1")
+    assert key("::ffff:192.0.2.1") == key("192.0.2.1") != key("192.0.2.2")
+    assert key(None) == "unknown"
+
+    # Two failures, a window apart, are not two in a window.
+    assert throttle.record("a", 2) is False
+    now[0] = 60.0
+    assert throttle.record("a", 2) is False
+    now[0] = 61.0
+    assert throttle.record("a", 2) is True
+    assert throttle.blocked("a") and not throttle.blocked("b")
+
+    throttle.MAX_KEYS = 5
+    for n in range(50):
+        throttle.record(f"k{n}", 2)
+    assert len(throttle._failures) == 5

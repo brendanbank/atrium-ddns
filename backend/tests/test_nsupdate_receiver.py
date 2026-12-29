@@ -99,7 +99,7 @@ from atrium_ddns.providers import (
     STATUS_GOOD,
     STATUS_NOCHG,
     ProviderAccount,
-    get_provider,
+    get_provider as _get_provider,
 )
 from atrium_ddns.providers import nsupdate as nsupdate_mod
 
@@ -160,6 +160,15 @@ def _find_protocol_cases() -> pathlib.Path | None:
         if candidate.is_file():
             return candidate
     return None
+
+
+def get_provider(row: ProviderAccount):
+    """The adapter, allowed to reach the receiver on loopback.
+
+    Loopback is refused by default, and that refusal is asserted in
+    ``test_nameserver_policy.py``.
+    """
+    return _get_provider(row, allowed_networks=(LOOPBACK,))
 
 
 def account(

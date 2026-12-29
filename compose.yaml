@@ -95,19 +95,24 @@ services:
       # The container port stays 8000 — atrium's own HEALTHCHECK curls
       # localhost:8000 inside the container.
       #
-      # In dev this is the way in. In prod, put TLS in front (the `proxy`
-      # profile below) and set API_HOST_PORT to a loopback-only binding, or
-      # drop this mapping entirely: atrium speaks plain HTTP, and DynDNS
-      # clients authenticate with HTTP Basic, so an exposed plaintext port is
-      # every device secret on the wire in base64.
+      # Loopback unless API_BIND says otherwise. In dev this is the way in; in
+      # prod the way in is TLS in front (the `proxy` profile below), which
+      # reaches the api over the compose network and does not use this port.
+      # atrium speaks plain HTTP and DynDNS clients authenticate with HTTP
+      # Basic, so an exposed plaintext port is every device secret on the wire
+      # in base64. It also lets a caller write its own X-Forwarded-For, which
+      # is what the event log records and the failed-login limit counts.
+      # Docker's published ports bypass the host's INPUT firewall rules, so a
+      # firewall on the host is not what keeps this closed.
+      # `scripts/check-env.sh` refuses a wildcard bind when ENVIRONMENT=prod.
       #
       # The explicit `${API_BIND}:` prefix forces this mapping to ONE family —
       # Docker binds both only when no host address is given. That is correct
-      # here (prod pins it to 127.0.0.1) but it is why this port stays IPv4
+      # here but it is why this port stays IPv4
       # even with `enable_ipv6: true` on the network. The public path is the
       # `proxy` below, whose mapping is deliberately unprefixed so it binds
       # both.
-      - "${API_BIND:-0.0.0.0}:${API_HOST_PORT:-8053}:8000"
+      - "${API_BIND:-127.0.0.1}:${API_HOST_PORT:-8053}:8000"
     depends_on:
       mysql:
         condition: service_healthy
@@ -271,9 +276,15 @@ services:
       # Published so a local client (mysql CLI, TablePlus) can reach it
       # without `docker compose exec`. Deliberately NOT 3306: every
       # other project on this box would collide with it. Override with
-      # MYSQL_HOST_PORT; set it empty and delete this mapping if you
-      # don't want the port exposed at all.
-      - "${MYSQL_HOST_PORT:-13353}:3306"
+      # MYSQL_HOST_PORT; delete this mapping if you don't want the port
+      # published at all.
+      #
+      # Loopback unless MYSQL_BIND says otherwise, for the reason the api
+      # mapping above gives. The api and the worker reach MySQL over the
+      # compose network and never use this. The address goes in MYSQL_BIND:
+      # `MYSQL_HOST_PORT=127.0.0.1:13353` was the way to do this before the
+      # prefix existed, and it is now one address too many.
+      - "${MYSQL_BIND:-127.0.0.1}:${MYSQL_HOST_PORT:-13353}:3306"
     volumes:
       - mysql_data:/var/lib/mysql
     healthcheck:

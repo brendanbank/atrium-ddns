@@ -13,6 +13,14 @@
  *  hands the page a value the page maps. */
 export const NEW_NAME = -1;
 
+/** The server's `zone_contains`: the zone itself, or a name ending in a
+ *  dot and the zone. `notexample.net` is not under `example.net`. */
+function isUnderZone(name: string, zone: string): boolean {
+  const lower = name.toLowerCase();
+  const suffix = zone.toLowerCase();
+  return lower === suffix || lower.endsWith(`.${suffix}`);
+}
+
 export function composeHostname(typed: string, zone: string | null): string {
   const entered = typed.trim();
   // Nothing typed is nothing to send — not the zone apex. An empty
@@ -20,7 +28,7 @@ export function composeHostname(typed: string, zone: string | null): string {
   // it would submit a name the operator never wrote.
   if (entered === '') return '';
   if (zone === null || zone === '') return entered;
-  if (entered.toLowerCase().endsWith(zone.toLowerCase())) return entered;
+  if (isUnderZone(entered, zone)) return entered;
   return `${entered}.${zone}`;
 }
 
@@ -43,10 +51,6 @@ export function composeHostname(typed: string, zone: string | null): string {
  */
 export function decomposeHostname(name: string, zone: string | null): string {
   if (zone === null || zone === '') return name;
-  if (!name.toLowerCase().endsWith(zone.toLowerCase())) return name;
-  if (name.length === zone.length) return name;
-  // Strip the separating dot too, but only if that is what is there —
-  // `notexample.net` ends with `example.net` and is not under it.
-  const label = name.slice(0, name.length - zone.length);
-  return label.endsWith('.') ? label.slice(0, -1) : name;
+  if (!isUnderZone(name, zone) || name.length === zone.length) return name;
+  return name.slice(0, name.length - zone.length - 1);
 }

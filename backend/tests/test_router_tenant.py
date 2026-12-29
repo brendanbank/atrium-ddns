@@ -1519,7 +1519,126 @@ async def test_a_zone_claimed_by_another_tenant_is_a_conflict_that_names_nobody(
         )
     assert response.status_code == 409, response.text
     assert b["email"] not in response.text
-    assert str(b["user_id"]) not in response.json()["detail"]
+    # Without the zone's own name, which carries the xdist worker number.
+    detail = response.json()["detail"].replace(b["domain_name"], "")
+    assert str(b["user_id"]) not in detail
+
+
+@pytest.mark.parametrize(
+    ("name", "why"),
+    [
+        ("com", "public suffix"),
+        ("co.uk", "public suffix"),
+        ("invalid", "public suffix"),
+        ("m", "public suffix"),
+        ("-bad.example.invalid", "valid zone name"),
+        ("under_score.example.invalid", "valid zone name"),
+        ("a..example.invalid", "valid zone name"),
+        ("new\nline.example.invalid", "valid zone name"),
+        ("a" * 64 + ".example.invalid", "valid zone name"),
+        ("bücher.example.invalid", "xn--"),
+    ],
+)
+async def test_a_zone_no_tenant_can_hold_is_refused_on_both_verbs(
+    tenants: dict[str, Any], name: str, why: str
+):
+    a = tenants["a"]
+    async with _client(a["user"]) as client:
+        created = await client.post("/api/atrium_ddns/domains", json={"name": name})
+        renamed = await client.patch(
+            f"/api/atrium_ddns/domains/{a['domain_id']}", json={"name": name}
+        )
+    for response in (created, renamed):
+        assert response.status_code == 422, response.text
+        assert why in response.json()["detail"]
+    assert await _zone_of(a["domain_id"]) == a["domain_name"]
+
+
+@pytest.mark.parametrize("shape", ["below", "above"])
+async def test_a_zone_overlapping_another_tenants_is_refused_on_both_verbs(
+    tenants: dict[str, Any], shape: str
+):
+    """The index refuses the same zone twice; nesting is this check's."""
+    a, b = tenants["a"], tenants["b"]
+    held = f"mid.over-{W}.example.invalid"
+    name = f"x.{held}" if shape == "below" else f"over-{W}.example.invalid"
+    async with _client(b["user"]) as client:
+        assert (
+            await client.post("/api/atrium_ddns/domains", json={"name": held})
+        ).status_code == 201
+    async with _client(a["user"]) as client:
+        created = await client.post("/api/atrium_ddns/domains", json={"name": name})
+        renamed = await client.patch(
+            f"/api/atrium_ddns/domains/{a['domain_id']}", json={"name": name}
+        )
+        # A sibling that only shares the text is nobody's business.
+        sibling = await client.post(
+            "/api/atrium_ddns/domains", json={"name": f"not{held}"}
+        )
+    for response in (created, renamed):
+        assert response.status_code == 409, response.text
+        assert held not in response.json()["detail"].replace(name, "")
+        assert b["email"] not in response.text
+    assert sibling.status_code == 201, sibling.text
+
+
+async def test_a_tenant_may_nest_their_own_zones_and_an_admin_anyones(
+    tenants: dict[str, Any],
+):
+    a, b = tenants["a"], tenants["b"]
+    async with _client(a["user"]) as client:
+        own = await client.post(
+            "/api/atrium_ddns/domains", json={"name": f"deep.{a['domain_name']}"}
+        )
+    assert own.status_code == 201, own.text
+    async with _client(b["user"], ALL_PERMS | {"atrium_ddns.admin"}) as client:
+        by_admin = await client.post(
+            "/api/atrium_ddns/domains", json={"name": f"other.{a['domain_name']}"}
+        )
+    assert by_admin.status_code == 201, by_admin.text
+
+
+@pytest.mark.parametrize("where", ["config", "credentials"])
+async def test_a_binding_cannot_name_an_internal_nameserver(
+    tenants: dict[str, Any], where: str
+):
+    """Refused on create, on bind and on edit, wherever the value hides.
+
+    `credentials` too: the adapter reads its settings from there first.
+    """
+    a = tenants["a"]
+    body: dict[str, Any] = {
+        "backend_type": "nsupdate",
+        "config": {"nsupdate_key": "k", "nsupdate_algo": "hmac-sha256."},
+        "credentials": {"nsupdate_secret": "c2VjcmV0"},
+    }
+
+    def _with(address: str) -> dict[str, Any]:
+        return {**body, where: {**body[where], "nsupdate_nameserver": address}}
+
+    async with _client(a["user"]) as client:
+        for address in ("127.0.0.1", "https://internal.invalid:8443/x"):
+            zone = await client.post(
+                "/api/atrium_ddns/domains",
+                json={"name": f"ns-{W}.example.invalid", "backend": _with(address)},
+            )
+            bound = await client.post(
+                f"/api/atrium_ddns/domains/{a['domain_id']}/backends",
+                json=_with(address),
+            )
+            for response in (zone, bound):
+                assert response.status_code == 422, response.text
+                assert "address" in response.json()["detail"]
+        fine = await client.post(
+            f"/api/atrium_ddns/domains/{a['domain_id']}/backends",
+            json=_with("9.9.9.9"),
+        )
+        assert fine.status_code == 201, fine.text
+        edited = await client.patch(
+            f"/api/atrium_ddns/backends/{fine.json()['id']}",
+            json={where: _with("169.254.169.254")[where]},
+        )
+    assert edited.status_code == 422, edited.text
 
 
 # ===================================================================== #
@@ -1652,14 +1771,11 @@ async def test_a_rename_that_keeps_every_name_inside_the_zone_is_allowed(
 async def test_the_rename_uses_the_wires_own_containment_function(
     tenants: dict[str, Any],
 ):
-    """One `zone_contains`, quirks and all — not a second suffix test.
+    """One `zone_contains`, not a second suffix test.
 
-    The load-bearing assertion is the third one. `notexample.com` **is**
-    inside `example.com` under the preserved legacy rule, so a rename
-    that produced that relationship must be *allowed* here. An endpoint
-    that had grown its own stricter containment check would refuse it,
-    and the tenant would be unable to rename into a zone the wire is
-    perfectly happy to serve.
+    The case that tells the two apart is a name that ends with the new
+    zone's *text* without being under it. `box.not<zone>` renamed from
+    `not<zone>` to `<zone>` is exactly that, and it is an orphan.
     """
     from atrium_ddns.providers import base as providers_base
 
@@ -1667,22 +1783,19 @@ async def test_the_rename_uses_the_wires_own_containment_function(
 
     a = tenants["a"]
     zone = a["domain_name"]
-    await _seed_names(a["domain_id"], f"not{zone}")
-
+    await _seed_names(a["domain_id"], f"box.not{zone}")
     async with _client(a["user"]) as client:
-        response = await client.patch(
+        to_its_own = await client.patch(
             f"/api/atrium_ddns/domains/{a['domain_id']}",
-            json={"name": zone},  # unchanged; the row above is the point
+            json={"name": f"not{zone}"},
         )
-        assert response.status_code == 200, response.text
-        # `not<zone>` ends with `<zone>`, so containment holds and the
-        # name is not counted as an orphan.
-        narrower = await client.patch(
-            f"/api/atrium_ddns/domains/{a['domain_id']}",
-            json={"name": f"t{zone}"},
+        assert to_its_own.status_code == 200, to_its_own.text
+        refused = await client.patch(
+            f"/api/atrium_ddns/domains/{a['domain_id']}", json={"name": zone}
         )
-    assert narrower.status_code == 200, narrower.text
-    assert providers_base.zone_contains(f"t{zone}", f"not{zone}") is True
+    assert refused.status_code == 409, refused.text
+    assert "1 of 1 hostname" in refused.json()["detail"]
+    assert await _zone_of(a["domain_id"]) == f"not{zone}"
 
 
 async def test_renaming_another_tenants_zone_is_a_404_not_a_403(
@@ -1723,7 +1836,9 @@ async def test_renaming_onto_a_zone_another_tenant_holds_is_a_conflict_naming_no
         )
     assert response.status_code == 409, response.text
     assert b["email"] not in response.text
-    assert str(b["user_id"]) not in response.json()["detail"]
+    # Without the zone's own name, which carries the xdist worker number.
+    detail = response.json()["detail"].replace(b["domain_name"], "")
+    assert str(b["user_id"]) not in detail
     assert await _zone_of(a["domain_id"]) == a["domain_name"]
 
 
