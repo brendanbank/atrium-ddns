@@ -106,6 +106,7 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .models import Device, DnsEvent, Hostname, RateLimitEvent
+from .nameserver_policy import MAX_ALLOWED_NETWORKS, normalise_networks
 from .resolvers import (
     DEFAULT_DNS_RESOLVERS,
     MAX_DNS_RESOLVERS,
@@ -332,6 +333,19 @@ class DdnsConfig(BaseModel):
         ),
     )
 
+    #: Per client address, not per device: a failed login has no device to
+    #: charge. See ``auth_device.FailedAuthThrottle``.
+    failed_auth_limit_per_minute: int = Field(
+        default=30,
+        ge=1,
+        le=10_000,
+        description=(
+            "Failed logins allowed per minute from one client address. "
+            "Reaching it refuses that address with 'abuse' for a minute, "
+            "and that includes working devices behind the same address."
+        ),
+    )
+
     # --- resolvers ----------------------------------------------------- #
     #: Where both delegation walks start — the health check's and
     #: ``/nic/update``'s ``nochg`` check — in place of the host's
@@ -353,6 +367,25 @@ class DdnsConfig(BaseModel):
             "Provider API calls still use the host's resolvers."
         ),
     )
+
+    #: The networks a tenant's ``nsupdate`` binding may use on top of
+    #: public addresses. See :mod:`atrium_ddns.nameserver_policy`.
+    nsupdate_allowed_networks: list[str] = Field(
+        default=[],
+        max_length=MAX_ALLOWED_NETWORKS,
+        description=(
+            "Private networks an nsupdate nameserver may be on, as "
+            "addresses or CIDRs. Public addresses are always allowed. "
+            "Anyone who can add a zone can make this service connect to "
+            "port 53 on any address listed here, so list the nameserver "
+            "itself rather than the network around it."
+        ),
+    )
+
+    @field_validator("nsupdate_allowed_networks")
+    @classmethod
+    def _canonical_networks(cls, value: list[str]) -> list[str]:
+        return normalise_networks(value)
 
     @field_validator("dns_resolvers")
     @classmethod

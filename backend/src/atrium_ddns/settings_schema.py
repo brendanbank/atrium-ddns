@@ -82,6 +82,7 @@ UNGROUPED_KEY = "ungrouped"
 FIELD_GROUPS: dict[str, tuple[str, ...]] = {
     "rate-limits": (
         "rate_limit_per_minute",
+        "failed_auth_limit_per_minute",
         "rate_limit_event_retention_hours",
     ),
     "health-checks": (
@@ -105,7 +106,7 @@ FIELD_GROUPS: dict[str, tuple[str, ...]] = {
         "prune_max_batches",
         "device_idle_window_days",
     ),
-    "resolvers": ("dns_resolvers",),
+    "resolvers": ("dns_resolvers", "nsupdate_allowed_networks"),
 }
 
 #: Group key -> (label, the sentence under the heading). The labels are
@@ -134,7 +135,8 @@ GROUP_LABELS: dict[str, tuple[str, str]] = {
         "The recursive DNS resolvers this service asks, in order, instead "
         "of the host's. They are only used to find each zone's "
         "authoritative nameserver; the address checks themselves go to "
-        "that nameserver directly.",
+        "that nameserver directly. Also here: which private networks an "
+        "nsupdate nameserver may be on.",
     ),
     UNGROUPED_KEY: (
         "Assigned to no page yet",

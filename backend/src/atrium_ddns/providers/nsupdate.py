@@ -74,6 +74,7 @@ import dns.tsigkeyring
 import dns.update
 import structlog
 
+from ..nameserver_policy import NameserverRefused, checked_nameserver
 from .base import (
     SettingField,
     DEFAULT_TTL,
@@ -172,8 +173,9 @@ class NsUpdateProvider(BaseProvider):
             key="nsupdate_nameserver",
             label="Nameserver",
             help=(
-                "Address of the server that accepts the dynamic update — "
-                "the machine running BIND or Knot, not the zone name."
+                "IP address of the server that accepts the dynamic update — "
+                "the machine running BIND or Knot, not the zone name. A "
+                "private address has to be allowed by an administrator first."
             ),
             required=True,
         ),
@@ -224,6 +226,35 @@ class NsUpdateProvider(BaseProvider):
         settings = self.settings()
         return all(settings.get(key) for key in REQUIRED_SETTINGS)
 
+    @classmethod
+    def check_settings(
+        cls, settings: Mapping[str, Any], *, allowed_networks: Sequence[str] = ()
+    ) -> None:
+        nameserver = settings.get("nsupdate_nameserver")
+        # Absent is a different refusal, and `has_credentials` owns it.
+        if nameserver:
+            checked_nameserver(nameserver, allowed_networks)
+
+    def _refused_nameserver_result(
+        self,
+        hostname_zones: Mapping[str, Sequence[str]],
+        operation: str,
+        exc: NameserverRefused,
+    ) -> dict[str, str]:
+        """``dnserr`` for every hostname, with nothing sent."""
+        log.error(
+            "provider.nameserver_refused",
+            service=self.SERVICE,
+            account_id=self._account.id,
+            operation=operation,
+            error=str(exc),
+        )
+        return {
+            hostname: STATUS_DNSERR
+            for hostnames in hostname_zones.values()
+            for hostname in hostnames
+        }
+
     def _message(self, zonename: str, settings: Mapping[str, Any]) -> dns.update.Update:
         keyring = dns.tsigkeyring.from_text(
             {settings["nsupdate_key"] + ".": settings["nsupdate_secret"]}
@@ -247,7 +278,12 @@ class NsUpdateProvider(BaseProvider):
             return self._missing_credentials_result(hostname_zones, "create")
 
         settings = self.settings()
-        nameserver = settings["nsupdate_nameserver"]
+        try:
+            nameserver = checked_nameserver(
+                settings["nsupdate_nameserver"], self._allowed_networks
+            )
+        except NameserverRefused as exc:
+            return self._refused_nameserver_result(hostname_zones, "create", exc)
         results: dict[str, str] = {}
 
         for zonename, hostnames in hostname_zones.items():
@@ -327,7 +363,12 @@ class NsUpdateProvider(BaseProvider):
             return self._missing_credentials_result(hostname_zones, "delete")
 
         settings = self.settings()
-        nameserver = settings["nsupdate_nameserver"]
+        try:
+            nameserver = checked_nameserver(
+                settings["nsupdate_nameserver"], self._allowed_networks
+            )
+        except NameserverRefused as exc:
+            return self._refused_nameserver_result(hostname_zones, "delete", exc)
         rtypes = self.rtypes_for(rtype)
         results: dict[str, str] = {}
 

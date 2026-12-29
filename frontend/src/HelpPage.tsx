@@ -227,6 +227,9 @@ export function HelpInner() {
         <code>dnserr</code> or <code>911</code>. Every one of those
         replies is written to the log, so “Log search” is where to look
         when a router says it updated and the address did not move.
+        The one exception is an address blocked for too many failed
+        logins: it is answered <code>abuse</code> for a minute, and only
+        the failed logins that led to the block are in the log.
       </Text>
     </Stack>
   );

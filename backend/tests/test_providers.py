@@ -97,7 +97,9 @@ NSUPDATE_CREDS = {
 NSUPDATE_CONFIG = {
     "nsupdate_key": "ddns-key",
     "nsupdate_algo": "hmac-sha256",
-    "nsupdate_nameserver": "192.0.2.53",
+    # A public address, because the adapter refuses anything else. Nothing
+    # here opens a socket; see ``NetworkAttempt``.
+    "nsupdate_nameserver": "9.9.9.9",
 }
 # The full legacy shape: all four in the credential blob.
 NSUPDATE_LEGACY_CREDS = {**NSUPDATE_CREDS, **NSUPDATE_CONFIG}
@@ -669,18 +671,18 @@ class TestDomainInHostname:
         assert provider.domaininhostname("example.org") is False
         assert provider.domaininhostname("example.com.evil.test") is False
 
-    def test_preserved_quirk_no_label_boundary(self) -> None:
-        """``notexample.com`` matches ``example.com``. Recorded, not fixed.
+    def test_the_match_is_on_a_label_boundary(self) -> None:
+        """``notexample.com`` is not inside ``example.com``.
 
-        The legacy test is ``rfind`` plus an end-offset check with no
-        dot boundary. It is not a tenancy hole under the rewrite — the
-        domain set comes from the hostname's own owning row rather than
-        from the request — but it is wrong, and pinning it here means a
-        later correction reads as a deliberate edit to this assertion
-        rather than as an unexplained behaviour change.
+        It was, in the legacy service and here until the security review:
+        with two tenants' zones in one hosted zone, the holder of
+        ``a.example.com`` could publish ``pa.example.com``. See
+        ``zone_contains``.
         """
-        provider = self._provider(("example.com",))
-        assert provider.domaininhostname("notexample.com") == "example.com"
+        provider = self._provider(("example.com", "a.example.net"))
+        assert provider.domaininhostname("notexample.com") is False
+        assert provider.domaininhostname("pa.example.net") is False
+        assert provider.domaininhostname("p.a.example.net") == "a.example.net"
 
     def test_first_configured_domain_wins_not_the_longest(self) -> None:
         provider = self._provider(("example.com", "dyn.example.com"))
@@ -1483,7 +1485,7 @@ class TestNameserverSelection:
         provider = get_provider(nsupdate_account())
         assert provider is not None
         provider.createrecords(V4, ZONES, rtype="A")
-        assert fake_dns.last_nameservers == ("192.0.2.53",)
+        assert fake_dns.last_nameservers == (NSUPDATE_CONFIG["nsupdate_nameserver"],)
 
     def test_others_fall_back_to_a_public_resolver(
         self, r53: FakeRoute53Client, fake_dns: FakeDns

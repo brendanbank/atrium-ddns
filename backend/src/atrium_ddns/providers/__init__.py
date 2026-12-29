@@ -144,7 +144,10 @@ def provider_class(service: Any) -> type[BaseProvider] | None:
 
 
 def get_provider(
-    account: ProviderAccount, *, resolvers: Sequence[str] = ()
+    account: ProviderAccount,
+    *,
+    resolvers: Sequence[str] = (),
+    allowed_networks: Sequence[str] = (),
 ) -> BaseProvider | None:
     """Resolve and construct the adapter for ``account``, or ``None``.
 
@@ -163,6 +166,9 @@ def get_provider(
 
     ``resolvers`` is ``DdnsConfig.dns_resolvers``: where the adapter's
     delegation walk starts. Empty means the host's resolver.
+
+    ``allowed_networks`` is ``DdnsConfig.nsupdate_allowed_networks``. Empty
+    means public addresses only, so a caller that forgets it fails closed.
     """
     cls = provider_class(account.service)
     if cls is None:
@@ -175,7 +181,9 @@ def get_provider(
         return None
 
     try:
-        return cls(account, resolvers=resolvers)
+        return cls(
+            account, resolvers=resolvers, allowed_networks=allowed_networks
+        )
     except Exception as exc:  # noqa: BLE001
         log.critical(
             "provider.construction_failed",

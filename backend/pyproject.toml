@@ -14,7 +14,7 @@ requires-python = ">=3.12"
 # via `pip install ./backend` inside the image so `atrium_ddns` is
 # importable on PYTHONPATH.
 #
-# The exception is below, and it is the only one. Measured against
+# The exceptions are below. Measured against
 # `ghcr.io/brendanbank/atrium:0.28` rather than assumed:
 #
 #   httpx      0.28.1   present   -> the Hetzner adapter uses it
@@ -34,6 +34,11 @@ dependencies = [
     # Floor is the version this was resolved and tested against; the
     # ceiling is boto3's own major, which it has never bumped.
     "boto3>=1.43,<2",
+    # Which zone names are public suffixes, for `zone_policy`. The list is
+    # bundled in the package, so nothing is fetched at runtime. The version
+    # carries the list's date; the floor is the latest at the time of
+    # writing, and a rebuild picks up a newer list by itself.
+    "publicsuffixlist>=1.1.2.20261224,<2",
 ]
 
 [tool.hatch.build.targets.wheel]

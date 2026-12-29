@@ -183,6 +183,41 @@ check_db_password() {
 	esac
 }
 
+# A published port on every interface. Docker's own firewall rules run before
+# the host's, so this is reachable from wherever the host is. For the api that
+# is device secrets in clear text; for MySQL it is the database.
+check_bind() {
+	local key="$1" what="$2" v
+	v="$(env_get "$key")"
+	case "$v" in
+	0.0.0.0 | :: | "[::]" | "*")
+		if [ "$ENVIRONMENT" = "prod" ]; then
+			fail "$key=$v publishes $what on every interface, and ENVIRONMENT=prod."
+			hint "  $key=127.0.0.1      # and reach it through the TLS proxy or ssh"
+		else
+			warn "$key=$v publishes $what on every interface. Fine on a network"
+			hint "you trust; 127.0.0.1 is the default. Not a refusal on purpose."
+		fi
+		;;
+	esac
+}
+
+# `MYSQL_HOST_PORT=127.0.0.1:13353` used to be how the port was bound to
+# loopback. compose.yaml now has its own prefix for that, so the value renders
+# as two addresses and compose refuses the file with "invalid IP address",
+# naming neither variable.
+check_port() {
+	local key="$1" bind="$2" v
+	v="$(env_get "$key")"
+	case "$v" in
+	*:*)
+		fail "$key carries an address ($v); it is a port number only."
+		hint "  $bind=${v%:*}"
+		hint "  $key=${v##*:}"
+		;;
+	esac
+}
+
 # --- --self-test: show the guard refusing ------------------------------------
 #
 # Every red row below differs from the green one by exactly one line of the
@@ -219,6 +254,10 @@ self_test() {
 		echo "SECRET_ENCRYPTION_KEY=$(openssl rand -hex 32)"
 		echo "MYSQL_ROOT_PASSWORD=$(openssl rand -hex 8)"
 		echo "MYSQL_PASSWORD=$(openssl rand -hex 8)"
+		echo "API_BIND=127.0.0.1"
+		echo "MYSQL_BIND=127.0.0.1"
+		echo "API_HOST_PORT=8053"
+		echo "MYSQL_HOST_PORT=13353"
 	} >"$TMPDIR_ST/good.env"
 
 	run_case "VALID" 0 ""
@@ -240,6 +279,17 @@ self_test() {
 		's#^MYSQL_PASSWORD=.*#MYSQL_PASSWORD=db-pw-change-me#'
 	run_case "MYSQL_PASSWORD default, ENVIRONMENT=prod -> refuse" 1 \
 		's#^ENVIRONMENT=.*#ENVIRONMENT=prod#;s#^MYSQL_PASSWORD=.*#MYSQL_PASSWORD=db-pw-change-me#'
+
+	run_case "API_BIND wildcard, ENVIRONMENT=dev -> warn, not refuse" 0 \
+		's#^API_BIND=.*#API_BIND=0.0.0.0#'
+	run_case "API_BIND wildcard, ENVIRONMENT=prod -> refuse" 1 \
+		's#^ENVIRONMENT=.*#ENVIRONMENT=prod#;s#^API_BIND=.*#API_BIND=0.0.0.0#'
+	run_case "MYSQL_BIND wildcard, ENVIRONMENT=prod -> refuse" 1 \
+		's#^ENVIRONMENT=.*#ENVIRONMENT=prod#;s#^MYSQL_BIND=.*#MYSQL_BIND=0.0.0.0#'
+	run_case "both binds absent, ENVIRONMENT=prod -> compose defaults to loopback" 0 \
+		's#^ENVIRONMENT=.*#ENVIRONMENT=prod#;/_BIND=/d'
+	run_case "MYSQL_HOST_PORT carries an address" 1 \
+		's#^MYSQL_HOST_PORT=.*#MYSQL_HOST_PORT=127.0.0.1:13353#'
 
 	# The missing-file case cannot be made by damaging the good file.
 	local out rc
@@ -299,6 +349,10 @@ check_signing_secret APP_SECRET_KEY
 check_signing_secret JWT_SECRET
 check_db_password MYSQL_ROOT_PASSWORD
 check_db_password MYSQL_PASSWORD
+check_bind API_BIND "the plaintext api port"
+check_bind MYSQL_BIND "MySQL"
+check_port API_HOST_PORT API_BIND
+check_port MYSQL_HOST_PORT MYSQL_BIND
 
 if [ "$fails" -gt 0 ]; then
 	echo "check-env: $fails key(s) must be fixed before this stack starts. Nothing was started." >&2

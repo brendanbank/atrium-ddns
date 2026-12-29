@@ -418,6 +418,12 @@ neither is a probe that could only ever pass.
 
 ### 2.3 GATE: the MySQL port is not published to the world
 
+**Closed in `compose.yaml` since this was written.** The mapping now binds
+`${MYSQL_BIND:-127.0.0.1}`, so a stack started from the current file publishes
+MySQL on loopback without anything in `.env`. What remains is a `.env` carrying
+the workaround below: `MYSQL_HOST_PORT` is a port number only now, and an
+address in it is refused by `scripts/check-env.sh`. The original finding:
+
 ```
 atrium-ddns-mysql-1   0.0.0.0:13353->3306/tcp
 ```

@@ -47,12 +47,16 @@ reader of the resulting row is the owner of the username tried.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import ipaddress
+import re
+import time
+from collections import OrderedDict, deque
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Callable
 
 import anyio
 import sqlalchemy as sa
@@ -65,7 +69,7 @@ from pwdlib.hashers.bcrypt import BcryptHasher
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import Request
 
-from .models import Device, RateLimitEvent
+from .models import IPV6_LEN, Device, RateLimitEvent
 from .scope import DdnsScope
 
 #: Argon2id **first**, bcrypt second — order is the whole mechanism.
@@ -420,6 +424,12 @@ def client_address(request: Request) -> str | None:
     return normalise_address(candidate)
 
 
+#: An interface name as Linux allows it: at most 15 characters. The
+#: alphabet is narrower than the kernel's on purpose, so that nothing in a
+#: normalised address needs escaping wherever it is rendered.
+_SCOPE_ID = re.compile(r"[A-Za-z0-9._-]{1,15}")
+
+
 def normalise_address(value: Any) -> str | None:
     """``str(ipaddress.ip_address(value))``, or ``None``.
 
@@ -429,6 +439,14 @@ def normalise_address(value: Any) -> str | None:
     scope id survives (``fe80::1%eth0``), and that an IPv4-mapped
     address keeps its dotted tail (``::ffff:192.0.2.1``) rather than
     being unwrapped.
+
+    **The scope id is bounded, because** ``ipaddress`` **does not bound
+    it.** It accepts any text after the ``%``, of any length. A longer
+    address than the column holds fails the commit that records the call,
+    and with it the event rows and the rate-limit row, after the provider
+    has already been written to: a device could call without limit and
+    leave no trace. So a scope id has to look like an interface name, and
+    the result has to fit where it is stored.
     """
     if value is None:
         return None
@@ -436,9 +454,103 @@ def normalise_address(value: Any) -> str | None:
     if not text:
         return None
     try:
-        return str(ipaddress.ip_address(text))
+        address = ipaddress.ip_address(text)
     except ValueError:
         return None
+    scope_id = getattr(address, "scope_id", None)
+    if scope_id is not None and not _SCOPE_ID.fullmatch(scope_id):
+        return None
+    normalised = str(address)
+    return normalised if len(normalised) <= IPV6_LEN else None
+
+
+# --------------------------------------------------------------------- #
+# Failed authentication
+# --------------------------------------------------------------------- #
+
+#: How many credentials are verified at once.
+#:
+#: Verifying one costs about 64 MiB and 50 ms, and anyone who can reach the
+#: service can ask for it. The verifies share anyio's thread pool with the
+#: DNS phase, so without a bound a flood of bad logins takes every thread
+#: and the updates of devices that did authenticate wait behind it.
+AUTH_CONCURRENCY = 4
+auth_slots = asyncio.Semaphore(AUTH_CONCURRENCY)
+
+
+class FailedAuthThrottle:
+    """Refuses an address that keeps presenting bad credentials.
+
+    In this process's memory, unlike :func:`check_rate_limit`, and for a
+    different purpose. That one is a tenant's allowance and has to be exact
+    across processes and restarts. This one protects the process it runs in
+    from work an unauthenticated caller can ask for, so a database row per
+    failure would add to the cost it exists to limit.
+
+    A block lasts one window from the failure that caused it. A refused
+    request is not counted, so hammering does not extend the block.
+
+    **Everything behind one address shares its budget**, including working
+    devices behind the same NAT as a broken one. That is why the limit is a
+    setting and why its default is far above what one misconfigured router
+    produces.
+    """
+
+    WINDOW_SECONDS = 60.0
+    #: Bound on tracked addresses. Past it the oldest are forgotten, which
+    #: gives an attacker with that many addresses nothing they lacked.
+    MAX_KEYS = 10_000
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._failures: OrderedDict[str, deque[float]] = OrderedDict()
+        self._blocked_until: OrderedDict[str, float] = OrderedDict()
+
+    @staticmethod
+    def key(client_ip: str | None) -> str:
+        """The address, or its ``/64`` for IPv6.
+
+        One IPv6 customer is routinely handed a whole ``/64``, so counting
+        single addresses would count nothing.
+        """
+        if client_ip is None:
+            return "unknown"
+        address = ipaddress.ip_address(client_ip)
+        if isinstance(address, ipaddress.IPv4Address):
+            return str(address)
+        if address.ipv4_mapped is not None:
+            return str(address.ipv4_mapped)
+        return str(ipaddress.ip_network((int(address) >> 64 << 64, 64)))
+
+    def blocked(self, key: str) -> bool:
+        until = self._blocked_until.get(key)
+        if until is None:
+            return False
+        if self._clock() < until:
+            return True
+        del self._blocked_until[key]
+        return False
+
+    def record(self, key: str, limit: int) -> bool:
+        """Count one failure. ``True`` when it is the one that blocks."""
+        now = self._clock()
+        failures = self._failures.setdefault(key, deque())
+        self._failures.move_to_end(key)
+        while failures and failures[0] <= now - self.WINDOW_SECONDS:
+            failures.popleft()
+        failures.append(now)
+        blocks = len(failures) >= limit
+        if blocks:
+            del self._failures[key]
+            self._blocked_until[key] = now + self.WINDOW_SECONDS
+            self._blocked_until.move_to_end(key)
+        for table in (self._failures, self._blocked_until):
+            while len(table) > self.MAX_KEYS:
+                table.popitem(last=False)
+        return blocks
+
+
+failed_auth_throttle = FailedAuthThrottle()
 
 
 # --------------------------------------------------------------------- #
@@ -536,11 +648,15 @@ __all__ = [
     "AUTH_FAILED_BAD_PASSWORD",
     "AUTH_FAILED_INACTIVE_OWNER",
     "AUTH_FAILED_UNKNOWN_USERNAME",
+    "AUTH_CONCURRENCY",
     "FORWARDED_FOR",
     "RATE_LIMIT_WINDOW",
     "BasicCredentials",
     "DeviceAuth",
     "FailedAuth",
+    "FailedAuthThrottle",
+    "auth_slots",
+    "failed_auth_throttle",
     "authenticate_device",
     "check_rate_limit",
     "client_address",

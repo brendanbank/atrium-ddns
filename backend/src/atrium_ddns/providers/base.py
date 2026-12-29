@@ -13,8 +13,8 @@ obvious from the code:
 ``tests/compat/protocol_cases.yaml`` asserts the results byte-for-byte.
 Two documented divergences from the DynDNS protocol document live
 *inside* ``isvalidhostname`` and are preserved deliberately — see the
-docstring there. A third quirk lives in ``domaininhostname`` and is
-recorded there for the same reason.
+docstring there. A third, in ``zone_contains``, was corrected; its
+docstring says what it was and why it did not stay.
 
 **Every call is synchronous, on purpose.** boto3 has no async API, and
 an adapter set that is half-async is worse than one that is honestly
@@ -135,26 +135,19 @@ def zone_contains(zone: str, hostname: str) -> bool:
     see it. So the extraction is not tidiness — it is the only reason
     the two answers cannot drift apart.
 
-    **Preserved quirk, recorded so a later "fix" is a decision.** The
-    test is ``rfind`` plus an end-offset check, with **no label boundary
-    check**: with ``example.com`` configured, ``notexample.com``
-    matches. It is not a tenancy hole under the rewrite — the zone set
-    comes from the hostname's own owning row, not from the request — but
-    it is wrong, and ``test_providers.py`` pins it so that changing it
-    shows up as a deliberate edit rather than as a behaviour change
-    nobody proposed. Adding the boundary check here now changes what
-    ``/nic/update`` answers, which is precisely the property that makes
-    sharing worth the extraction.
+    **The match is on a label boundary, and in the legacy service it was
+    not.** There ``notexample.com`` was inside ``example.com``. That is
+    more than untidy where tenants share a hosted zone: a tenant holding
+    ``a.example.com`` could register ``pa.example.com``, and the provider
+    would write it into ``example.com`` over a name that is another
+    tenant's. The frozen wire table has no case for it, so no recorded
+    answer changes.
 
-    Case-insensitive on both sides, matching the legacy spelling
-    (``hostname.lower().rfind(domain.lower())``). Note the asymmetry the
-    legacy code carries and this preserves: the *offset* arithmetic uses
-    the unlowered lengths, which is harmless because ``str.lower()``
-    only changes length for a handful of non-ASCII code points that
-    ``_LABEL`` rejects anyway.
+    Case-insensitive on both sides. A trailing dot on ``hostname`` is not
+    stripped and does not match, which is unchanged.
     """
-    position = hostname.lower().rfind(zone.lower())
-    return position >= 0 and position + len(zone) == len(hostname)
+    hostname, zone = hostname.lower(), zone.lower()
+    return bool(zone) and (hostname == zone or hostname.endswith("." + zone))
 
 
 @dataclass(frozen=True)
@@ -280,13 +273,20 @@ class BaseProvider:
     SETTING_FIELDS: ClassVar[tuple["SettingField", ...]] = ()
 
     def __init__(
-        self, account: ProviderAccount, *, resolvers: Sequence[str] = ()
+        self,
+        account: ProviderAccount,
+        *,
+        resolvers: Sequence[str] = (),
+        allowed_networks: Sequence[str] = (),
     ) -> None:
         self._account = account
         #: ``DdnsConfig.dns_resolvers``, passed down by ``/nic/*``. Empty
         #: means the host's ``/etc/resolv.conf`` — the legacy behaviour,
         #: kept for callers that hold no config (the importer, tests).
         self._resolvers: tuple[str, ...] = tuple(resolvers)
+        #: ``DdnsConfig.nsupdate_allowed_networks``. Empty means public
+        #: addresses only.
+        self._allowed_networks: tuple[str, ...] = tuple(allowed_networks)
         # Seeded from the configured domains and from nothing else.
         # Zone discovery may *refine* an entry (a domain hosted inside a
         # wider zone maps to that zone's provider-side handle) but it
@@ -321,6 +321,17 @@ class BaseProvider:
             )
 
     # -- identity -------------------------------------------------- #
+
+    @classmethod
+    def check_settings(
+        cls, settings: Mapping[str, Any], *, allowed_networks: Sequence[str] = ()
+    ) -> None:
+        """Raise ``ValueError`` for a setting this provider will not use.
+
+        Called when a binding is saved, so the refusal reaches the person
+        who typed the value. No-op by default: only a provider that lets a
+        tenant choose what to connect to has anything to refuse.
+        """
 
     @classmethod
     def service_names(cls) -> tuple[str, ...]:
@@ -560,8 +571,7 @@ class BaseProvider:
         """The configured domain ``hostname`` sits under, or ``False``.
 
         The per-zone test is :func:`zone_contains`, called rather than
-        spelled out here — see that function for the preserved quirk and
-        for who else calls it.
+        spelled out here — see that function for who else calls it.
 
         Iteration order is insertion order, i.e. the order the row's
         domains were listed; the first match wins, not the longest.

@@ -76,10 +76,12 @@ from sqlalchemy.orm import selectinload
 from .auth_device import (
     DeviceAuth,
     FailedAuth,
+    auth_slots,
     authenticate_device,
     check_rate_limit,
     client_address,
     effective_rate_limit,
+    failed_auth_throttle,
     normalise_address,
     parse_basic_auth,
 )
@@ -151,8 +153,9 @@ EVENT_ADOPT_ZONE = "adopt_zone"
 #:
 #: ``html.escape`` is deliberately **not** applied. The value
 #: interpolated here is ``str(ipaddress.ip_address(...))`` or the empty
-#: string, and every string that constructor can produce is drawn from
-#: ``[0-9a-f.:%]`` — none of which ``html.escape`` touches. The legacy
+#: string. ``normalise_address`` limits a scope id to
+#: ``[A-Za-z0-9._-]``, so every string that reaches this is drawn from
+#: ``[A-Za-z0-9._:%-]`` — none of which ``html.escape`` touches. The legacy
 #: service escapes it; the escape is structurally unreachable, so the
 #: compat suite documents it rather than asserting it
 #: (``tests/compat/README.md``, "Deliberately not asserted"), and
@@ -301,6 +304,7 @@ def _run_backend(
     ip: str | None,
     rtype: str | None,
     resolvers: Sequence[str] = (),
+    allowed_networks: Sequence[str] = (),
 ) -> str:
     """One backend's contribution for one hostname. **Blocking.**
 
@@ -333,6 +337,7 @@ def _run_backend(
             id=str(backend.backend_id),
         ),
         resolvers=resolvers,
+        allowed_networks=allowed_networks,
     )
     if provider is None:
         # `get_provider` logs the unknown service and the known set.
@@ -359,6 +364,7 @@ def run_dns_phase(
     ip: str | None,
     rtype: str | None,
     resolvers: Sequence[str] = (),
+    allowed_networks: Sequence[str] = (),
 ) -> list[HostnameResult]:
     """Every backend call for the whole request. **Blocking.**
 
@@ -402,6 +408,7 @@ def run_dns_phase(
                 ip=ip,
                 rtype=rtype,
                 resolvers=resolvers,
+                allowed_networks=allowed_networks,
             )
             result.attempts.append((backend.backend_type, status))
         result.status = aggregate([status for _, status in result.attempts])
@@ -740,6 +747,12 @@ def _resolvers(admission: Admission) -> tuple[str, ...]:
     return tuple(config.dns_resolvers)
 
 
+def _allowed_networks(admission: Admission) -> tuple[str, ...]:
+    """``DdnsConfig.nsupdate_allowed_networks`` from an admitted request."""
+    config = admission.config or DdnsConfig()
+    return tuple(config.nsupdate_allowed_networks)
+
+
 async def _admit(
     request: Request,
     session: AsyncSession,
@@ -756,7 +769,27 @@ async def _admit(
     until the credential verifies.
     """
     credentials = parse_basic_auth(request.headers.get("authorization"))
-    outcome = await authenticate_device(session, credentials)
+    throttle_key = failed_auth_throttle.key(client_ip)
+    # The slot is taken before the session is first used, so a request
+    # waiting here holds no database connection. The block is checked
+    # *inside* it: checked outside, a burst would pass the check together
+    # and then verify every credential in it.
+    async with auth_slots:
+        if failed_auth_throttle.blocked(throttle_key):
+            # No event row. The row per attempt is part of what a flood
+            # costs; the failures that led here each have one, and the
+            # start of the block is in the application log.
+            return Admission(auth=None, refusal=STATUS_ABUSE)
+        outcome = await authenticate_device(session, credentials)
+        if isinstance(outcome, FailedAuth):
+            config = await load_config(session)
+            limit = config.failed_auth_limit_per_minute
+            if failed_auth_throttle.record(throttle_key, limit):
+                log.warning(
+                    "ddns.auth.address_blocked",
+                    client_ip=client_ip,
+                    limit=limit,
+                )
     if isinstance(outcome, FailedAuth):
         # #64. The row is attributed to the owner of the username that
         # was presented, whenever that username resolved to a device —
@@ -989,6 +1022,7 @@ async def update(
             ip=ip,
             rtype=rtype,
             resolvers=_resolvers(admission),
+            allowed_networks=_allowed_networks(admission),
         )
     )
 
@@ -1222,6 +1256,7 @@ async def delete(
             ip=None,
             rtype=rtype,
             resolvers=_resolvers(admission),
+            allowed_networks=_allowed_networks(admission),
         )
     )
 

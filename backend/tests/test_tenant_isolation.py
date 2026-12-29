@@ -870,6 +870,14 @@ READ_PATHS_NOT_SCOPED: dict[str, str] = {
         "runs only when the caller filtered on a response code in "
         "PARTIALLY_ATTRIBUTED_RESPONSE_CODES."
     ),
+    "router.py:_reject_overlapping_zone": (
+        "Whether a zone another tenant holds sits above or below the one "
+        "being claimed. Zones are global, so the question is about every "
+        "tenant's rows and a scoped read would always answer no. It selects "
+        "one id, turns it into a yes or no, and the refusal names neither "
+        "the zone nor who holds it. It goes through "
+        "DdnsScope.cross_tenant(reason=…), so the reason is at the call too."
+    ),
     "auth_device.py:authenticate_device": (
         "This is the query that ESTABLISHES the tenant. A device presents "
         "HTTP Basic credentials and there is no atrium session, no cookie "
